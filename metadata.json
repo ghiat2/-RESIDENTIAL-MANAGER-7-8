@@ -1,0 +1,6 @@
+{
+  "name": "مدير السكن 7 و 8",
+  "description": "نظام إدارة المجموعتين السكنيتين 7 و 8 - إدارة العمارات والطوابق والشقق والمساهمات المالية والإعلانات والنقاش الجماعي",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

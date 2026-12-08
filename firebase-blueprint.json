@@ -1,0 +1,139 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile stored privately per UID",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "description": "Verified email address" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted admin role marker document",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Admin UID" },
+        "grantedBy": { "type": "string", "description": "UID of granting super admin" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "grantedBy", "createdAt"]
+    },
+    "UserBackupSnapshot": {
+      "title": "UserBackupSnapshot",
+      "description": "User-scoped cloud snapshot of offline residence records",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID" },
+        "buildingsCount": { "type": "integer", "description": "Count of buildings" },
+        "residentsCount": { "type": "integer", "description": "Count of residents" },
+        "contributionsCount": { "type": "integer", "description": "Count of contributions" },
+        "payloadJson": { "type": "string", "description": "Serialized backup snapshot" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "buildingsCount", "residentsCount", "contributionsCount", "payloadJson", "createdAt", "updatedAt"]
+    },
+    "CloudChatRoom": {
+      "title": "CloudChatRoom",
+      "description": "Group chat room for general, building, or floor discussions",
+      "type": "object",
+      "properties": {
+        "nameAr": { "type": "string", "description": "Arabic room title" },
+        "nameEn": { "type": "string", "description": "English room title" },
+        "roomType": { "type": "string", "enum": ["general", "building", "floor"] },
+        "buildingNumber": { "type": "integer", "description": "Optional building number" },
+        "floorNumber": { "type": "integer", "description": "Optional floor number" },
+        "createdBy": { "type": "string", "description": "Creator UID" },
+        "memberUids": { "type": "array", "description": "Authorized member UIDs" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["nameAr", "nameEn", "roomType", "createdBy", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CloudChatMessage": {
+      "title": "CloudChatMessage",
+      "description": "Chat message inside a room with denormalized memberUids",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "description": "Parent chat room ID" },
+        "senderId": { "type": "string", "description": "Sender UID" },
+        "senderName": { "type": "string", "description": "Sender display name" },
+        "content": { "type": "string", "description": "Message text" },
+        "pinned": { "type": "boolean", "description": "Pinned by admin" },
+        "reported": { "type": "boolean", "description": "Reported by member" },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["roomId", "senderId", "senderName", "content", "pinned", "reported", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CloudAnnouncement": {
+      "title": "CloudAnnouncement",
+      "description": "Targeted community announcement",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "Author UID" },
+        "authorName": { "type": "string", "description": "Author display name" },
+        "targetType": { "type": "string", "enum": ["all", "group", "building", "floor"] },
+        "title": { "type": "string", "description": "Announcement title" },
+        "content": { "type": "string", "description": "Announcement body" },
+        "publishDate": { "type": "string", "description": "YYYY-MM-DD" },
+        "audienceUids": { "type": "array", "description": "Authorized viewer UIDs" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["authorId", "authorName", "targetType", "title", "content", "publishDate", "audienceUids", "createdAt", "updatedAt"]
+    },
+    "UpgradeRequest": {
+      "title": "UpgradeRequest",
+      "description": "Resident request for admin privilege review",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Requesting user UID" },
+        "residentName": { "type": "string", "description": "Full name" },
+        "phone": { "type": "string", "description": "Contact phone" },
+        "reason": { "type": "string", "description": "Reason for admin request" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "residentName", "phone", "reason", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile per UID"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Admin role documents"
+    },
+    "/users/{userId}/snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/UserBackupSnapshot" },
+      "description": "User-scoped cloud snapshots of offline residential data"
+    },
+    "/chat_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/CloudChatRoom" },
+      "description": "Community, building, and floor chat rooms"
+    },
+    "/chat_rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CloudChatMessage" },
+      "description": "Messages inside a chat room"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/CloudAnnouncement" },
+      "description": "Community announcements"
+    },
+    "/upgrade_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/UpgradeRequest" },
+      "description": "Resident requests for admin privileges"
+    }
+  }
+}

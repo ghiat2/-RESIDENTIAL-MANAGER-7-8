@@ -1,0 +1,268 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        request.auth.token.email == 'abdellatifghiat77@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Helpers ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminMarker(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidBackupSnapshot(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.buildingsCount is int && data.buildingsCount >= 0 &&
+        data.residentsCount is int && data.residentsCount >= 0 &&
+        data.contributionsCount is int && data.contributionsCount >= 0 &&
+        data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 500000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatRoom(data) {
+      return data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 160 &&
+        data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 160 &&
+        data.roomType in ['general', 'building', 'floor'] &&
+        (!('buildingNumber' in data) || data.buildingNumber is int) &&
+        (!('floorNumber' in data) || data.floorNumber is int) &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 200 &&
+        data.memberUids[0] is string &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data) {
+      return data.roomId is string && isValidId(data.roomId) &&
+        data.senderId is string && data.senderId.size() <= 128 &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 2000 &&
+        data.pinned is bool &&
+        data.reported is bool &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 200 &&
+        data.memberUids[0] is string &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAnnouncement(data) {
+      return data.authorId is string && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.targetType in ['all', 'group', 'building', 'floor'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 4000 &&
+        data.publishDate is string && data.publishDate.size() >= 4 && data.publishDate.size() <= 30 &&
+        data.audienceUids is list && data.audienceUids.size() >= 1 && data.audienceUids.size() <= 500 &&
+        data.audienceUids[0] is string &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUpgradeRequest(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.residentName is string && data.residentName.size() >= 1 && data.residentName.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 1000 &&
+        data.status in ['pending', 'approved', 'rejected', 'revoked'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. User Profiles (strictly owner-isolated)
+    match /users/{userId} {
+      allow get, list: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+      allow update: if isValidId(userId) && isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // User-scoped cloud backup snapshots
+      match /snapshots/{snapshotId} {
+        allow get: if isValidId(snapshotId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(snapshotId) && isOwner(userId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'buildingsCount', 'residentsCount', 'contributionsCount', 'payloadJson', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'buildingsCount', 'residentsCount', 'contributionsCount', 'payloadJson', 'createdAt', 'updatedAt']) &&
+          isValidBackupSnapshot(incoming());
+        allow update: if isValidId(snapshotId) && isOwner(userId) &&
+          isValidBackupSnapshot(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['buildingsCount', 'residentsCount', 'contributionsCount', 'payloadJson', 'updatedAt']);
+        allow delete: if isValidId(snapshotId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // 2. Admins registry
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isAdmin() &&
+        incoming().userId == userId &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().keys().hasAll(['userId', 'grantedBy', 'createdAt']) &&
+        incoming().keys().hasOnly(['userId', 'grantedBy', 'createdAt']) &&
+        isValidAdminMarker(incoming());
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 3. Chat Rooms & Messages
+    match /chat_rooms/{roomId} {
+      allow get: if isValidId(roomId) && isSignedIn() &&
+        (isAdmin() || 'ALL' in existing().memberUids || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() &&
+        (isAdmin() || 'ALL' in resource.data.memberUids || request.auth.uid in resource.data.memberUids);
+      allow create: if isValidId(roomId) && isSignedIn() &&
+        incoming().createdBy == request.auth.uid &&
+        (isAdmin() || !('ALL' in incoming().memberUids)) &&
+        request.auth.uid in incoming().memberUids &&
+        incoming().keys().hasAll(['nameAr', 'nameEn', 'roomType', 'createdBy', 'memberUids', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['nameAr', 'nameEn', 'roomType', 'buildingNumber', 'floorNumber', 'createdBy', 'memberUids', 'createdAt', 'updatedAt']) &&
+        isValidChatRoom(incoming());
+      allow update: if isValidId(roomId) && isSignedIn() &&
+        isValidChatRoom(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (request.auth.uid in incoming().memberUids &&
+           incoming().memberUids.hasAll(existing().memberUids) &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+        );
+      allow delete: if isValidId(roomId) && isAdmin();
+
+      match /messages/{messageId} {
+        allow get: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
+          (isAdmin() || 'ALL' in existing().memberUids || request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() &&
+          (isAdmin() || 'ALL' in resource.data.memberUids || request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/chat_rooms/$(roomId)) &&
+          (isAdmin() ||
+           'ALL' in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.memberUids ||
+           request.auth.uid in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.memberUids) &&
+          incoming().roomId == roomId &&
+          incoming().senderId == request.auth.uid &&
+          incoming().pinned == false &&
+          incoming().reported == false &&
+          ('ALL' in incoming().memberUids || request.auth.uid in incoming().memberUids) &&
+          incoming().keys().hasAll(['roomId', 'senderId', 'senderName', 'content', 'pinned', 'reported', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'content', 'pinned', 'reported', 'memberUids', 'createdAt', 'updatedAt']) &&
+          isValidChatMessage(incoming());
+        allow update: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
+          isValidChatMessage(incoming()) &&
+          incoming().roomId == existing().roomId &&
+          incoming().senderId == existing().senderId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            isAdmin() ||
+            (('ALL' in existing().memberUids || request.auth.uid in existing().memberUids) &&
+             incoming().reported == true &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['reported', 'updatedAt']))
+          );
+        allow delete: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
+          (isAdmin() || existing().senderId == request.auth.uid);
+      }
+    }
+
+    // 4. Announcements
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && isSignedIn() &&
+        (isAdmin() || 'ALL' in existing().audienceUids || request.auth.uid in existing().audienceUids);
+      allow list: if isSignedIn() &&
+        (isAdmin() || 'ALL' in resource.data.audienceUids || request.auth.uid in resource.data.audienceUids);
+      allow create: if isValidId(announcementId) && isSignedIn() &&
+        incoming().authorId == request.auth.uid &&
+        (isAdmin() || !('ALL' in incoming().audienceUids)) &&
+        (isAdmin() || request.auth.uid in incoming().audienceUids) &&
+        incoming().keys().hasAll(['authorId', 'authorName', 'targetType', 'title', 'content', 'publishDate', 'audienceUids', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['authorId', 'authorName', 'targetType', 'title', 'content', 'publishDate', 'audienceUids', 'createdAt', 'updatedAt']) &&
+        isValidAnnouncement(incoming());
+      allow update: if isValidId(announcementId) && isSignedIn() &&
+        isValidAnnouncement(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        (isAdmin() || existing().authorId == request.auth.uid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['targetType', 'title', 'content', 'publishDate', 'audienceUids', 'updatedAt']);
+      allow delete: if isValidId(announcementId) && (isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
+    }
+
+    // 5. Admin Upgrade Requests
+    match /upgrade_requests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() &&
+        (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(requestId) && isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().keys().hasAll(['userId', 'residentName', 'phone', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'residentName', 'phone', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        isValidUpgradeRequest(incoming());
+      allow update: if isValidId(requestId) && isAdmin() &&
+        isValidUpgradeRequest(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+  }
+}
